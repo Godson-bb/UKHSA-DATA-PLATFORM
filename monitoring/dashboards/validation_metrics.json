@@ -1,0 +1,34 @@
+{
+  "widgets": [
+    {
+      "type": "metric",
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Validation Lambda Invocations vs Errors",
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "eu-west-2",
+        "metrics": [
+          ["AWS/Lambda", "Invocations", "FunctionName", "ukhsa-validation-dev"],
+          [".", "Errors", ".", ".", {"yAxis": "right"}]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Step Function Success vs Failure",
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "eu-west-2",
+        "metrics": [
+          ["AWS/States", "ExecutionsSucceeded", "StateMachineArn", "ukhsa-data-platform-dev"],
+          [".", "ExecutionsFailed", ".", ".", {"yAxis": "right"}]
+        ]
+      }
+    }
+  ]
+}

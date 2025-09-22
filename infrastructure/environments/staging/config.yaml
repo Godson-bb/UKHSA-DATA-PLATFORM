@@ -1,0 +1,35 @@
+environment: staging
+account_id: 222222222222
+region: eu-west-2
+validation_lambda:
+  s3_bucket: ukhsa-artifacts-staging
+  s3_key: functions/validation/latest.zip
+  layer_s3_bucket: ukhsa-artifacts-staging
+  layer_s3_key: layers/validation-utils.zip
+  env:
+    LOG_LEVEL: INFO
+    REFERENCE_BUCKET: ukhsa-data-ingestion-staging-222222222222
+pii_detection_lambda:
+  s3_bucket: ukhsa-artifacts-staging
+  s3_key: functions/pii/latest.zip
+  macie_role_arn: arn:aws:iam::222222222222:role/ukhsa-macie-access-staging
+standardisation_job:
+  script_location: s3://ukhsa-artifacts-staging/glue/standardisation_job.py
+  temp_bucket: ukhsa-artifacts-staging
+large_file_job:
+  script_location: s3://ukhsa-artifacts-staging/glue/large_file_validation.py
+  temp_bucket: ukhsa-artifacts-staging
+step_functions:
+  state_machine_role_arn: arn:aws:iam::222222222222:role/ukhsa-step-functions-staging
+  notification_topic_arn: arn:aws:sns:eu-west-2:222222222222:ukhsa-validation-events-staging
+  distribution_function_arn: arn:aws:lambda:eu-west-2:222222222222:function:ukhsa-distribution-staging
+monitoring:
+  ops_email: ops-staging@example.com
+  security_email: security-staging@example.com
+notifications_lambda:
+  sns_topic_arn: arn:aws:sns:eu-west-2:222222222222:ukhsa-validation-events-staging
+  ses_source: no-reply-staging@example.com
+  ses_recipient: uploader-staging@example.com
+distribution:
+  curated_bucket: ukhsa-data-curated-staging-222222222222
+  download_bucket: ukhsa-data-download-staging-222222222222

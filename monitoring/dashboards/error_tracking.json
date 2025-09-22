@@ -1,0 +1,33 @@
+{
+  "widgets": [
+    {
+      "type": "metric",
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "DLQ Depth",
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "eu-west-2",
+        "metrics": [
+          ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "ukhsa-validation-dlq-dev"],
+          [".", "ApproximateAgeOfOldestMessage", ".", ".", {"yAxis": "right"}]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Notification Failures",
+        "view": "timeSeries",
+        "stacked": false,
+        "region": "eu-west-2",
+        "metrics": [
+          ["Custom/Notifications", "Failures", "Environment", "dev"]
+        ]
+      }
+    }
+  ]
+}

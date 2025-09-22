@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Lambda function that publishes structured notifications via SNS/SES.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  PackageS3Bucket:
+    Type: String
+    Description: Bucket hosting the Lambda deployment package.
+  PackageS3Key:
+    Type: String
+    Description: Key for the Lambda deployment artifact.
+  SnsTopicArn:
+    Type: String
+    Description: Default SNS topic for notifications.
+  SesSourceEmail:
+    Type: String
+    Description: Verified SES identity used for emails.
+  SesRecipientEmail:
+    Type: String
+    Description: Default recipient for notifications.
+
+Resources:
+  NotificationsFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ukhsa-notifications-${Environment}-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: NotificationPublish
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref SnsTopicArn
+              - Effect: Allow
+                Action: ses:SendEmail
+                Resource: '*'
+
+  NotificationsFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ukhsa-notifications-${Environment}
+      Description: Publishes success/failure notifications to SNS and SES.
+      Runtime: python3.11
+      Handler: sns_handler.lambda_handler
+      Code:
+        S3Bucket: !Ref PackageS3Bucket
+        S3Key: !Ref PackageS3Key
+      Role: !GetAtt NotificationsFunctionRole.Arn
+      Timeout: 120
+      MemorySize: 256
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref SnsTopicArn
+          SES_SOURCE: !Ref SesSourceEmail
+          SES_RECIPIENT: !Ref SesRecipientEmail
+      TracingConfig:
+        Mode: Active
+      Tags:
+        - Key: Service
+          Value: ukhsa-data-platform
+        - Key: Environment
+          Value: !Ref Environment
+
+Outputs:
+  NotificationsFunctionArn:
+    Description: ARN of the notifications Lambda function.
+    Value: !GetAtt NotificationsFunction.Arn
+  NotificationsFunctionRoleArn:
+    Description: Execution role ARN for the notifications Lambda.
+    Value: !GetAtt NotificationsFunctionRole.Arn

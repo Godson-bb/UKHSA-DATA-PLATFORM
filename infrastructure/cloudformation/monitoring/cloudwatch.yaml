@@ -1,0 +1,87 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudWatch dashboard and alarms for the validation workflow.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  ValidationFunctionName:
+    Type: String
+    Description: Name of the validation Lambda function.
+  StateMachineArn:
+    Type: String
+    Description: ARN of the ingestion Step Functions state machine.
+  AlarmTopicArn:
+    Type: String
+    Description: SNS topic ARN for alarm notifications.
+
+Resources:
+  ValidationDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub ukhsa-validation-${Environment}
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${ValidationFunctionName}"],
+                  [".", "Errors", ".", ".", {"yAxis": "right"}],
+                  ["AWS/States", "ExecutionsFailed", "StateMachineArn", "${StateMachineArn}"],
+                  [".", "ExecutionsSucceeded", ".", ".", {"yAxis": "right"}]
+                ],
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "title": "Validation Pipeline Health"
+              }
+            },
+            {
+              "type": "metric",
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "ukhsa-validation-dlq-${Environment}"],
+                  [".", "ApproximateAgeOfOldestMessage", ".", ".", {"yAxis": "right"}]
+                ],
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "title": "DLQ Depth"
+              }
+            }
+          ]
+        }
+
+  StateMachineFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ukhsa-state-machine-failures-${Environment}
+      AlarmDescription: Step Functions reported failures in the last 5 minutes.
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Ref StateMachineArn
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+
+Outputs:
+  DashboardName:
+    Description: Name of the CloudWatch dashboard.
+    Value: !Ref ValidationDashboard
+  StateMachineFailureAlarmName:
+    Description: Name of the failure alarm configured for the state machine.
+    Value: !Ref StateMachineFailureAlarm

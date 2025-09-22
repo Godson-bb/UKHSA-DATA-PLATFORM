@@ -1,0 +1,20 @@
+{
+  "alarms": [
+    {
+      "name": "StepFunctionFailures",
+      "metric": "AWS/States:ExecutionsFailed",
+      "threshold": 1,
+      "period": 300,
+      "description": "Triggers when any ingestion execution fails in the last 5 minutes",
+      "actions": ["arn:aws:sns:eu-west-2:123456789012:ukhsa-validation-events-dev"]
+    },
+    {
+      "name": "DlqDepthHigh",
+      "metric": "AWS/SQS:ApproximateNumberOfMessagesVisible",
+      "threshold": 1,
+      "period": 300,
+      "description": "Alerts when DLQ accumulates messages",
+      "actions": ["arn:aws:sns:eu-west-2:123456789012:ukhsa-validation-events-dev"]
+    }
+  ]
+}

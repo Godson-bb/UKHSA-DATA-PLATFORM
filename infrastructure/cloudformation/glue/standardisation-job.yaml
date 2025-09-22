@@ -1,0 +1,46 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Glue ETL job for standardising validated datasets into curated storage.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  ScriptLocation:
+    Type: String
+    Description: S3 URI pointing to the Glue ETL script.
+  JobRoleArn:
+    Type: String
+    Description: IAM role ARN assumed by the Glue job.
+  TempBucketName:
+    Type: String
+    Description: Temporary bucket for Glue job bookmarks and staging.
+
+Resources:
+  StandardisationJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub ukhsa-standardisation-${Environment}
+      Role: !Ref JobRoleArn
+      Command:
+        Name: glueetl
+        PythonVersion: '3'
+        ScriptLocation: !Ref ScriptLocation
+      DefaultArguments:
+        --job-language: python
+        --TempDir: !Sub s3://${TempBucketName}/glue-temp/
+        --enable-metrics: ''
+        --enable-continuous-log-filter: 'true'
+      ExecutionProperty:
+        MaxConcurrentRuns: 2
+      GlueVersion: '4.0'
+      MaxRetries: 1
+      Timeout: 120
+      Tags:
+        Service: ukhsa-data-platform
+        Environment: !Ref Environment
+
+Outputs:
+  StandardisationJobName:
+    Description: Name of the Glue ETL job used for standardisation.
+    Value: !Ref StandardisationJob

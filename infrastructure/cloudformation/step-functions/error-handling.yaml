@@ -1,0 +1,68 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Dead-letter queues, retry policies, and alarms for the ingestion workflow.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment environment name used for namespacing resources.
+  AlarmTopicArn:
+    Type: String
+    Description: SNS topic ARN that will receive operational alarms.
+  DlqProcessorFunctionArn:
+    Type: String
+    Description: ARN for the Lambda that processes DLQ messages.
+
+Resources:
+  ValidationDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub ukhsa-validation-dlq-${Environment}
+      MessageRetentionPeriod: 1209600 # 14 days
+      VisibilityTimeout: 300
+      Tags:
+        - Key: Service
+          Value: ukhsa-data-platform
+        - Key: Environment
+          Value: !Ref Environment
+
+  DlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ukhsa-validation-dlq-depth-${Environment}
+      AlarmDescription: Alerts when DLQ accumulates messages.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ValidationDlq.QueueName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopicArn
+      OKActions:
+        - !Ref AlarmTopicArn
+
+  DlqToProcessorMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      BatchSize: 5
+      Enabled: true
+      EventSourceArn: !GetAtt ValidationDlq.Arn
+      FunctionName: !Ref DlqProcessorFunctionArn
+
+Outputs:
+  ValidationDlqArn:
+    Description: SQS queue ARN backing the validation dead-letter queue.
+    Value: !GetAtt ValidationDlq.Arn
+  DlqUrl:
+    Description: Console-friendly URL for the DLQ.
+    Value: !Ref ValidationDlq

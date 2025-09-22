@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Weekly Incidence Feed",
+  "version": "1.2",
+  "type": "object",
+  "required": ["dataset", "week_end_date", "region", "disease_code", "cases"],
+  "properties": {
+    "dataset": {
+      "type": "string",
+      "enum": ["weekly_incidence"],
+      "description": "Dataset identifier used by orchestration."
+    },
+    "week_end_date": {
+      "type": "string",
+      "format": "date",
+      "description": "ISO date marking week end (must be Saturday, <= 365 days old)."
+    },
+    "region": {
+      "type": "string",
+      "enum": ["ENGLAND", "SCOTLAND", "WALES", "NORTHERN_IRELAND"],
+      "description": "Region code of data origin."
+    },
+    "disease_code": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_]{3,10}$",
+      "description": "Harmonised disease identifier (WHO derived)."
+    },
+    "cases": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Weekly total number of cases, rounded to nearest integer."
+    },
+    "data_version": {
+      "type": "string",
+      "pattern": "^v\\d+\\.\\d+$",
+      "description": "Version string provided by DA (optional)."
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 2048,
+      "description": "Free-text notes for operational context."
+    }
+  },
+  "additionalProperties": false
+}
