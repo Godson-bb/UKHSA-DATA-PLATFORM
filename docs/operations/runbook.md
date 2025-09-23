@@ -11,14 +11,14 @@
 1. Alert arrives via SNS/SES subject `UKHSA ingestion quarantined due to PII`.
 2. Locate related Step Functions execution ID in CloudWatch Logs.
 3. Confirm quarantined object copied to `quarantine/` prefix; ensure upload bucket key removed.
-4. Notify data provider with remediation template (stored in `docs/templates/pii-remediation.md`).
+4. Notify data provider with remediation template (stored in `docs/email-templates/pii-remediation.md`).
 5. Close Macie finding once remediation confirmed.
 
 ### Validation Failure
 1. Alert subject `UKHSA ingestion validation failed` includes top-level error codes.
 2. Retrieve validation summary from `validation-logs/{execution-id}.json` (export job).
 3. If rule misfire suspected, replicate locally using `tests/unit/test_validation.py` harness.
-4. Update data contract or rule thresholds if necessary; redeploy Lambda.
+4. Update data contract or rule thresholds if necessary; redeploy via Terraform.
 
 ### Glue Job Timeout
 1. Step function transitions to `SystemFailure`; view Glue job run logs.

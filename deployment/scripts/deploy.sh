@@ -35,6 +35,7 @@ PII_PACKAGE=$(package_lambda "pii-detection" "src/functions/pii_detection")
 DLQ_PACKAGE=$(package_lambda "dlq-processor" "src/functions/error_handling")
 NOTIFICATIONS_PACKAGE=$(package_lambda "notifications" "src/functions/notifications")
 DISTRIBUTION_PACKAGE=$(package_lambda "distribution" "src/functions/distribution")
+ORCHESTRATOR_STARTER_PACKAGE=$(package_lambda "orchestrator-starter" "src/functions/orchestrator_starter")
 
 LARGE_FILE_SCRIPT=$(package_glue_script "large_file_validation.py")
 STANDARDISATION_SCRIPT=$(package_glue_script "standardisation_job.py")
@@ -48,14 +49,13 @@ Artifacts ready for deployment:
 - DLQ Processor Lambda: ${DLQ_PACKAGE}
 - Notifications Lambda: ${NOTIFICATIONS_PACKAGE}
 - Distribution Lambda: ${DISTRIBUTION_PACKAGE}
+- Orchestrator Starter Lambda: ${ORCHESTRATOR_STARTER_PACKAGE}
 - Glue Large File Script: ${LARGE_FILE_SCRIPT}
 - Glue Standardisation Script: ${STANDARDISATION_SCRIPT}
 
-Next steps (manual):
-1. Deploy Lambda layer via infrastructure/cloudformation/lambda/layers.yaml.
-2. Deploy Lambda functions using corresponding templates in infrastructure/cloudformation/lambda/ (provide S3 bucket/key params above).
-3. Deploy Glue jobs using templates in infrastructure/cloudformation/glue/.
-4. Deploy Step Functions workflow once function ARNs are known (state-machine.yaml parameters).
-5. Update environment config with deployed ARNs to keep documentation in sync.
+Next steps:
+1. Update the Terraform variable file (infrastructure/terraform/${ENVIRONMENT}.tfvars) with the S3 artifact URIs above if they have changed.
+2. From infrastructure/terraform/, run `terraform init` (first time) and `terraform apply -var-file=${ENVIRONMENT}.tfvars` to deploy.
+3. Record the Terraform state and artifact versions in the runbook or release notes.
 
 SUMMARY

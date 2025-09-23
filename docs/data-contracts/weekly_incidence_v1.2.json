@@ -3,7 +3,7 @@
   "title": "Weekly Incidence Feed",
   "version": "1.2",
   "type": "object",
-  "required": ["dataset", "week_end_date", "region", "disease_code", "cases"],
+  "required": ["dataset", "week_end_date", "region", "disease_code", "cases", "source_system"],
   "properties": {
     "dataset": {
       "type": "string",
@@ -13,22 +13,28 @@
     "week_end_date": {
       "type": "string",
       "format": "date",
-      "description": "ISO date marking week end (must be Saturday, <= 365 days old)."
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "ISO date (YYYY-MM-DD) marking week end; must be a Saturday and within the last 12 months (365 days) from ingest date."
     },
     "region": {
       "type": "string",
-      "enum": ["ENGLAND", "SCOTLAND", "WALES", "NORTHERN_IRELAND"],
-      "description": "Region code of data origin."
+      "enum": ["NHSB", "SHA", "LONDON", "ENGLAND", "SCOTLAND", "WALES", "NORTHERN_IRELAND"],
+      "description": "Region code of data origin (expanded for granularity)."
     },
     "disease_code": {
       "type": "string",
-      "pattern": "^[A-Z0-9_]{3,10}$",
-      "description": "Harmonised disease identifier (WHO derived)."
+      "enum": ["RSV", "FLU", "C19"],
+      "description": "Harmonised disease identifier (WHO-derived; restricted enum for consistency)."
     },
     "cases": {
       "type": "integer",
       "minimum": 0,
-      "description": "Weekly total number of cases, rounded to nearest integer."
+      "multipleOf": 1,
+      "description": "Weekly total number of cases; must be non-negative integer (post-validation: suppress <5 as '<5>' in Athena views)."
+    },
+    "source_system": {
+      "type": "string",
+      "description": "Identifier for the originating system (e.g., 'UKHSA_LIMS')."
     },
     "data_version": {
       "type": "string",
@@ -38,8 +44,22 @@
     "notes": {
       "type": "string",
       "maxLength": 2048,
-      "description": "Free-text notes for operational context."
+      "pattern": "^(?!.*([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|\\d{3}\\s?\\d{3}\\s?\\d{4}|[A-Z]{1,2}\\d{1,2}[A-Z]?\\s?\\d[A-Z]{2})).*$",
+      "description": "Free-text notes for operational context; no PII (e.g., excludes emails, NHS numbers, postcodes via pattern)."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "validation_rules": {
+    "description": "Runtime rules enforced in Lambda/Glue (beyond schema).",
+    "header_requirements": "Exact column order and case; no extra/missing columns.",
+    "timeliness": "week_end_date must be <= current_date and > current_date - 365 days.",
+    "day_of_week": "week_end_date must resolve to Saturday (validate via datetime).",
+    "dedupe_key": ["week_end_date", "region"],
+    "forbidden_patterns": [
+      {"email": "\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"},
+      {"nhs_number": "^\\d{3}\\s?\\d{3}\\s?\\d{4}$"},
+      {"postcode": "^[A-Z]{1,2}\\d{1,2}[A-Z]?\\s?\\d[A-Z]{2}$"}
+    ],
+    "sla": "95% pass rate; reject XLSX/XML (force CSV)."
+  }
 }

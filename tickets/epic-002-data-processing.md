@@ -11,20 +11,19 @@ Implement data validation, transformation, and loading processes
 **So that** only quality data enters the system
 
 **Acceptance Criteria:**
-- [ ] File format validation (XML/CSV/XLS)
-- [ ] Schema validation against predefined structures
-- [ ] Data quality checks (completeness, accuracy)
-- [ ] Business rule validation
-- [ ] Error reporting with specific failure reasons
-- [ ] Automatic file quarantine for failed validation
+- [ ] Lambda path validates small files (<5 GB) using data contracts (JSON schema + rule engine)
+- [ ] Glue path validates large files (>5 GB) via PySpark job
+- [ ] Step Functions orchestration captures status and retries (3x backoff)
+- [ ] Validation outcomes written to `system-validation-logs-{env}` and surfaced through SNS/SES
+- [ ] Failed validations route to DLQ + quarantine workflow
+- [ ] Terraform deployment module `lambda/validation-function` parameterised via tfvars
 
 **Technical Requirements:**
-- Python 3.9+ runtime
-- Pandas for data manipulation
-- Custom validation framework
-- S3 event triggers
-- CloudWatch logging integration
-- SES email notifications
+- Python 3.11 runtime with `pandera` and regex-based PII pre-checks
+- S3 Select sampling to reduce transfer costs
+- Integration with Step Functions state machine and DLQ processor
+- CloudWatch metrics (pass/fail, latency) and structured logging
+- Notification fan-out via SNS/SES templates (`docs/email-templates/*`)
 
 **Dependencies:** S3 buckets, IAM roles
 **Effort:** 21 story points
@@ -35,24 +34,43 @@ Implement data validation, transformation, and loading processes
 **So that** I can create reports and dashboards
 
 **Acceptance Criteria:**
-- [ ] Glue crawlers for schema discovery
-- [ ] ETL jobs for data transformation
-- [ ] Partitioning strategy for performance
-- [ ] Data catalog maintenance
-- [ ] Scheduled job execution
-- [ ] Error handling and retry logic
+- [ ] Glue validation job normalises metadata for large files and feeds standardisation job
+- [ ] Standardisation job outputs Snappy Parquet partitioned by `ingest_date` and `region`
+- [ ] Jobs registered in terraform module `glue/*` with max concurrency controls
+- [ ] Catalog tables updated and available to Athena
+- [ ] Schedules configured (event-driven + 02:00 cron) with success/error notifications
 
 **Technical Requirements:**
-- Glue 3.0 with Spark 3.1
-- Parquet output format for optimization
-- Dynamic partitioning by date/source
-- Job bookmarks for incremental processing
-- CloudWatch metrics and alarms
+- Glue 4.0 / Spark 3.3
+- Parquet output compression (Snappy) 128–512 MB target files
+- Job bookmarks + idempotent reruns
+- Metrics exported to CloudWatch, alarms thresholded at 5% failure rate
 
 **Dependencies:** Validated data in S3
 **Effort:** 13 story points
 
-### STORY-006: Athena Query Setup
+### STORY-006: Step Functions Orchestration
+**As a** Platform Engineer  
+**I want** a state machine coordinating scan → validate → ETL → distribution  
+**So that** the ingestion pipeline is observable and resilient
+
+**Acceptance Criteria:**
+- [ ] Terraform module `step-functions/state-machine` deployed per environment
+- [ ] Macie → size-based branching → Glue → distribution tasks implemented with retries and catches
+- [ ] SNS notifications issued for success, validation failure, and generic failure paths
+- [ ] Execution metadata persisted for observability (CloudWatch + validation log references)
+- [ ] Orchestrator starter Lambda available and wired to S3 event notifications
+
+**Technical Requirements:**
+- Step Functions Standard workflow with tracing enabled
+- SNS integration for notifications, SQS DLQ for failures, CloudWatch logging
+- Orchestrator starter Lambda to call `StartExecution` with S3 event payload
+- Unit/integration tests covering success and failure branches
+
+**Dependencies:** Lambda validation, Glue jobs, SNS topics
+**Effort:** 8 story points
+
+### STORY-007: Athena Query Setup
 **As a** Business User  
 **I want** to query processed data using SQL  
 **So that** I can perform ad-hoc analysis

@@ -11,18 +11,17 @@ Establish foundational AWS infrastructure for UKHSA data sharing platform
 **So that** data can be securely uploaded, processed, and downloaded
 
 **Acceptance Criteria:**
-- [ ] Upload bucket with SSO/MFA access controls
-- [ ] Landing bucket for Macie scanning
-- [ ] Download bucket for validated data
-- [ ] Log bucket for audit trails
-- [ ] Lifecycle policies for cost optimization
-- [ ] Versioning enabled for data protection
+- [ ] Terraform module `modules/s3/buckets` provisions `system-upload-{env}`, `system-validation-logs-{env}`, `system-curated-{env}`, `system-download-{env}`, and `system-quarantine-{env}`
+- [ ] MFA-enforced uploader role scoped to `system-upload-{env}` prefixes
+- [ ] Lifecycle policies applied (upload to IA+delete, logs to Glacier, curated/download to IA, quarantine auto-expire)
+- [ ] Versioning and SSE-KMS enabled on all buckets
+- [ ] Optional replication wiring defined for production
 
 **Technical Requirements:**
-- Bucket naming convention: `ukhsa-{environment}-{purpose}-{region}`
-- Server-side encryption with KMS
-- Cross-region replication for disaster recovery
-- CloudTrail logging enabled
+- Naming convention: `system-{purpose}-{env}`
+- KMS key `system-data-kms-{env}` referenced via Terraform variable
+- Terraform manages bucket policies, public access blocks, and lifecycle
+- CloudTrail data events enabled for upload bucket
 
 **Dependencies:** IAM roles and policies
 **Effort:** 5 story points
@@ -41,10 +40,10 @@ Establish foundational AWS infrastructure for UKHSA data sharing platform
 - [ ] MFA enforcement enabled
 
 **Technical Requirements:**
-- Principle of least privilege
-- Cross-account access for DAs
-- Session duration limits
-- Resource-based policies for S3 buckets
+- Principle of least privilege enforced via Terraform IAM modules
+- Cross-account/SSO integration for DA roles with session duration ≤1 hour
+- Attach inline denial for cross-org S3 access
+- Managed via Terraform; policies version-controlled
 
 **Dependencies:** None
 **Effort:** 8 story points

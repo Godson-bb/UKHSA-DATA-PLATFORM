@@ -1,37 +1,37 @@
 # Data Ingestion Workflow
 
-This document describes the orchestration implemented in the UKHSA data platform.
+This document describes the Step Functions orchestration implemented in the UKHSA data platform for non-PII aggregate disease data sharing between UKHSA teams and Devolved Administrations (DAs).
 
-## High-level Flow
+## High-Level Flow
 
-1. Data providers upload files into the **ingestion S3 bucket** under the `upload/{org}/{dataset}/` prefix using SSO + MFA.
-2. S3 events invoke the **Step Functions state machine** which tracks the execution with a unique ID.
-3. The first task calls the **PII detection Lambda** fronting Macie to ensure no sensitive identifiers are present. PII findings branch to quarantine and trigger alerts.
-4. Clean files proceed to the **validation Lambda** (or the **large-file Glue validation job** when size ≥ 5 GB) where schema, business rules, and quality checks are enforced.
-5. On validation success, the workflow launches the **Glue standardisation job** to convert data to Parquet, apply harmonisation rules, and register partitions.
-6. Once curated, a lightweight **distribution Lambda** copies the dataset into the download bucket for authorised partners.
-7. Success and failure notifications are published to SNS/SES, and observability data lands in CloudWatch metrics/logs.
+1. **Upload** – Data providers extract from source databases and upload files (CSV, XML, XLSX) to the S3 upload bucket (`system-upload-{env}`) under `{org}/{dataset}/{yyyy}/{mm}/{dd}/file.{csv|xlsx|xml}` using SSO + MFA and role-based IAM. The structure supports weekly, monthly, quarterly, and annual frequencies. Phase 2 will introduce direct database integrations.
+2. **Orchestration start** – S3 events invoke the Step Functions state machine with a unique execution ID for traceability.
+3. **Macie scan** – Step Functions calls the PII detection Lambda (fronting Macie with custom UK health identifiers) to check for sensitive data; clean files proceed, PII detections branch to quarantine.
+4. **Validation** – Files route by size: the validation Lambda processes small files (<5 GB) enforcing JSON data contracts (schema, enums, timeliness, deduplication, regex for forbidden patterns); the Glue validation job processes large files (>5 GB) using PySpark checks.
+5. **Standardization ETL** – On successful validation, Step Functions launches the Glue standardization job (event-driven or cron-scheduled at 2 AM daily via `0 2 * * ?`) to convert outputs to Parquet (Snappy compression, 128–512 MB targets), apply harmonization and suppression (counts <5 represented as `<5>`), add partitions (e.g., `ingest_date=YYYY-MM-DD`, `region=REGION`), and register tables in the Glue Data Catalog for Athena.
+6. **Distribution prep** – A lightweight distribution Lambda copies curated outputs to the download bucket (`system-download-{env}`) for DA extraction via presigned URLs or SSO read-only roles.
+7. **Notifications & logging** – Step Functions publishes success or failure to SNS (fan-out to SES emails with top 10 row errors and remediation guidance, plus Slack/Teams). Validation details (standardizations, substitutions, drops) are written as JSON to the validation-logs bucket (`system-validation-logs-{env}`); metrics and logs flow to CloudWatch.
 
 ## State Machine States
 
-- `MacieScan`: Executes the Macie-backed Lambda and captures findings.
-- `CheckPiiResult`: Routes to quarantine notification if findings exist.
-- `RouteBySize`: Directs large files to the Glue validation job, small files to the validation Lambda.
-- `ValidateSmallFile` / `ValidateLargeFile`: Enforce data contracts and quality rules; failures raise detailed alerts.
-- `RunStandardisationJob`: Transforms validated data to curated Parquet with partitioning.
-- `PrepareDownload`: Copies curated objects into the download bucket structure.
-- `NotifySuccess` / `NotifyValidationFailure` / `NotifyGenericFailure`: Communicate outcome to operations and data providers.
+- **MacieScan** – Invokes the Macie-backed Lambda and captures findings.
+- **CheckPiiResult** – Branches to quarantine and notification paths if PII is detected.
+- **RouteBySize** – Directs the workflow to Lambda (small files) or Glue (large files/cron batched).
+- **ValidateSmallFile / ValidateLargeFile** – Enforce data contracts and quality rules; UKHSA data engineers maintain the Python code in GitHub. Failures alert with dataset-specific detail.
+- **RunStandardisationJob** – Executes the Glue job that transforms data into curated Parquet within `system-curated-{env}`.
+- **PrepareDownload** – Copies curated outputs to the download bucket for consumption.
+- **NotifySuccess / NotifyValidationFailure / NotifyGenericFailure** – Send outcome-specific alerts to stakeholders.
 
 ## Error Handling
 
-- Macie or validation exceptions trigger dedicated failure notifications with remediation details.
-- Glue job errors bubble up through Step Functions and into the operations alert topic.
-- Failures that reach the DLQ trigger CloudWatch alarms and can be replayed via the DLQ processor Lambda.
+- **PII or validation exceptions** – Branch to quarantine (`system-quarantine-{env}`), delete the original upload, and notify via SNS/SES with findings and remediation steps.
+- **Glue job errors** – Propagate through Step Functions to alert topics for immediate operational response.
+- **System failures** – Route to SQS DLQs, trigger CloudWatch alarms, and replay via the DLQ processor Lambda (low-priority retries up to three times).
 
 ## Observability
 
-- CloudWatch dashboards track Lambda invocation counts, Step Functions execution outcomes, Glue runtime, and DLQ depth.
-- Structured JSON logs emit `execution_id`, `object.uri`, and `dataset` to aid tracing across components.
-- SNS notifications provide immediate context (status, dataset, findings) for the on-call team.
+- **CloudWatch dashboards** – Track Lambda invocations, Step Functions outcomes, Glue runtimes, DLQ depth, pass/fail rates, latency, and alarms (e.g., failure rate >5%).
+- **Structured logs** – Emit JSON with `execution_id`, `object_uri`, and `dataset` for traceability; all uploads (success and failure) log to the validation-logs bucket.
+- **SNS notifications** – Provide immediate context (status, dataset, errors) for on-call teams and integrate with Power BI for platform visibility.
 
-Refer to `docs/operations/runbook.md` for incident-handling guidance.
+Refer to `docs/operations/runbook.md` for incident handling, retention policies (upload: 30 days, validation logs: 400 days, curated data: 3 years), and FinOps guardrails.

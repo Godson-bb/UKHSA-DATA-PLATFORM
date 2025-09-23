@@ -1,68 +1,69 @@
 # Solution Overview
 
-This document summarises the design that will be handed to the data engineering squad for build-out. It captures the scope, responsibilities, and key decisions that underpin the happy-path ingestion flow.
+This document summarizes the design for handover to the data engineering squad. It outlines scope, responsibilities, key decisions, and the end-to-end ingestion flow for non-PII aggregate disease data sharing between UKHSA and Devolved Administrations (DAs).
 
 ## Objectives
 
-- Securely ingest aggregate disease datasets from UKHSA and Data Authorities (DAs).
-- Enforce data contracts and eliminate uploads that contain PII or schema breaches.
-- Standardise validated data to curated, analytics-ready Parquet with governance controls.
-- Provide reliable distribution mechanisms for downstream dashboards and partner extractions.
-- Deliver operational visibility, traceability, and compliance artefacts for audit.
+- Securely ingest datasets from UKHSA teams and DAs (currently manual extraction from source databases; Phase 2 will deliver direct integrations).
+- Enforce data contracts (versioned JSON schemas) to reject PII, schema breaches, or timeliness violations.
+- Standardize validated data to curated Parquet with partitions, disclosure control, and governance metadata.
+- Enable reliable distribution for Power BI dashboards and DA extractions via managed download paths.
+- Provide observability, traceability, and compliance artifacts (logs, audits, lineage) for operational assurance.
 
 ## Primary Actors
 
 | Actor | Responsibilities |
 |-------|------------------|
-| Data Providers (UKHSA teams, DAs) | Upload datasets to the S3 ingestion bucket via SSO + MFA. |
-| Data Engineers | Maintain validation rules, Glue scripts, and orchestration. |
-| Platform Operations | Monitor Step Functions executions, alarms, costs, and DLQs. |
-| Compliance & Security | Manage Macie classifiers, IAM, audit evidence. |
+| Data Providers (UKHSA teams, DAs) | Upload datasets to `system-upload-{env}` using SSO + MFA; respond to remediation notices. |
+| Data Engineering Squad | Own Step Functions definitions, Lambda validation rules, Glue ETL scripts, and IaC modules. |
+| Platform Operations | Monitor CloudWatch dashboards, alarms, costs, and SQS DLQs; execute runbooks when retries exhaust. |
+| Compliance & Security | Maintain Macie classifiers, IAM policies, audit evidence, and quarterly access reviews. |
 
 ## End-to-End Workflow (Happy Path)
 
-1. **Upload** – Authenticated user writes to `s3://ukhsa-data-{env}/upload/{org}/{dataset}/{yyyy}/{mm}/{dd}/file.csv`.
-2. **Orchestration start** – S3 event maps to Step Functions execution with correlation IDs.
-3. **Macie scan** – Lambda fronting Macie performs PII scan; failures branch to quarantine.
-4. **Validation** – Lambda validates contract adherence for standard sized files; >5 GB flows to Glue validation job.
-5. **Standardisation ETL** – Glue transforms and stores Parquet, partitioned by ingest date and region, catalogued for Athena.
-6. **Distribution prep** – Lambda copies curated outputs to the download bucket for DA extraction.
-7. **Notifications** – SNS/SES informs uploaders + ops of success metrics; CloudWatch retains execution artefacts.
+1. **Upload** – Authenticated user writes to `s3://system-upload-{env}/{org}/{dataset}/{frequency}/{yyyy}/{mm}/{dd}/file.{csv|xlsx|xml}`.
+2. **Orchestration start** – S3 event triggers Step Functions with correlation IDs and dataset metadata.
+3. **Macie scan** – Lambda proxy initiates Macie classification; PII hits branch to quarantine and notifications.
+4. **Size-based routing** – Step Functions evaluates object size: `<5 GB` → Lambda validation; `≥5 GB` → Glue validation job (optionally cron batched at 2 AM).
+5. **Validation & standardization** – Lambda or Glue enforces data contracts, converts formats, and materializes partitioned Parquet in `system-curated-{env}`.
+6. **Distribution** – Validated outputs are registered in the Glue Data Catalog and copied to `system-download-{env}` for DA extraction; Athena views back Power BI dashboards.
+7. **Observability** – CloudWatch logs, metrics, and SES/SNS notifications capture status; metadata persisted to `system-validation-logs-{env}`.
 
-## Error Branches
+## Error Branches & Recovery
 
-- PII detected → quarantine prefix, delete upload, notify security.
-- Validation failed → mark upload `validated=false`, move to `failed/`, send remediation email.
-- Glue/ETL failure → DLQ + ops notification, manual replay instructions in runbook.
+- **PII detected** – Object moved to `system-quarantine-{env}`, uploader and security notified, auto-delete scheduled at seven days.
+- **Validation failure** – Errors recorded to validation logs, object flagged, remediation email sent with top failing rows, no curated output generated.
+- **Systemic failure** – Step Functions publishes to SQS DLQ; `retry_dlq.py` Lambda executes up to three retries (~$0.02 per attempt) before escalating to operations.
+- **Glue timeout** – Job metrics piped to alarms; runbook covers manual re-run or workload partitioning.
 
 ## Data Storage Layout
 
 ```
-s3://ukhsa-data-{env}/
-  upload/{org}/{dataset}/yyyy/mm/dd/file.csv
-  quarantine/{org}/{dataset}/...
-  failed/{org}/{dataset}/...
-  curated/{dataset}/ingest_date=yyyy-mm-dd/region=REGION/part-*.snappy.parquet
-  download/{org}/{dataset}/yyyy/mm/dd/file.csv
+s3://system-upload-{env}/{org}/{dataset}/{frequency}/{yyyy}/{mm}/{dd}/file.{csv|xlsx|xml}
+s3://system-validation-logs-{env}/{org}/{dataset}/{ingest_id}/error.json
+s3://system-curated-{env}/{dataset}/ingest_date=YYYY-MM-DD/region={value}/part-*.snappy.parquet
+s3://system-download-{env}/{org}/{dataset}/{yyyy}/{mm}/{dd}/validated_file.csv
+s3://system-quarantine-{env}/{org}/{dataset}/{ingest_id}/file.{csv|xlsx|xml}
 ```
 
-## Interfaces
+## Interfaces & Access Patterns
 
-- **API**: Step Functions start execution via S3 events or manual replays.
-- **Access**: Upload via S3 consoles/CLI, download through presigned URLs or console read-only roles.
-- **BI**: Power BI ↔ Athena (ODBC) hitting pre-defined views.
+- **Ingestion** – S3 console/CLI, automation via presigned URLs (future phase).
+- **Orchestration** – Step Functions executions initiated by S3 events or manual replays via console/API.
+- **Analytics** – Athena queries curated datasets; Power BI connects through Athena ODBC using parameterized `.pbit` templates.
+- **Operations** – CloudWatch dashboards, SNS/SES notifications, and GitHub workflows provide monitoring and change traceability.
 
-## Assumptions
+## Assumptions & Dependencies
 
-- Dataset metadata includes `org`, `dataset`, `region`, and data contract version in S3 object tags.
-- Macie & Glue service quotas sized for concurrent workloads (limit requests submitted).
-- All buckets encrypted with KMS CMKs managed by the platform team.
+- Dataset metadata (org, dataset, frequency, ingest ID, contract version) applied via S3 object tags for routing.
+- Service quotas for Macie, Step Functions, Lambda, Glue, and SQS sized for 1,000+ concurrent uploads with DLQ replays.
+- All buckets encrypted with customer-managed KMS keys; VPC endpoints enforce private data plane access.
+- IAM roles (uploader, validator, operations) provisioned via Terraform modules and governed by AWS SSO.
 
-## Open Items for Data Engineering Squad
+## Open Actions for Data Engineering Squad
 
-- Finalise dataset-specific harmonisation logic inside Glue scripts.
-- Configure Macie custom identifiers for dataset-specific sensitive fields.
-- Parameterise curated/download bucket naming conventions in IaC values files.
-- Extend validation engine to support XML/XLSX conversions (skeleton provided).
-
-See the runbook, security posture, and test strategy documents for operational detail.
+- Finalize Glue harmonization logic for dataset-specific transformations and disclosure rules.
+- Implement XML/XLSX conversion pathways within Lambda and Glue validators.
+- Parameterize bucket prefixes, Step Functions state machine ARNs, and DLQ ARNs across environments in IaC.
+- Define automated quality dashboards (pass/fail, latency) and include them in the operational handover pack.
+- Align runbooks with retry behaviors and ensure audit logging meets compliance expectations.

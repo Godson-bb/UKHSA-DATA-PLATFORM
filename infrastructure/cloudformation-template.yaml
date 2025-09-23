@@ -1,90 +1,189 @@
-AWSTemplateFormatVersion: '2010-09-09'
-Description: 'UKHSA Data Sharing Platform - Core Infrastructure'
+variable "environment" {
+  type        = string
+  default     = "dev"
+  description = "Environment name"
+  validation {
+    condition     = contains(["dev", "test", "prod"], var.environment)
+    error_message = "Environment must be one of dev, test, prod."
+  }
+}
 
-Parameters:
-  Environment:
-    Type: String
-    Default: dev
-    AllowedValues: [dev, test, prod]
-  
-  ProjectName:
-    Type: String
-    Default: ukhsa-data-platform
+variable "project_name" {
+  type        = string
+  default     = "ukhsa-data-platform"
+  description = "Project name for resource naming."
+}
 
-Resources:
-  # S3 Buckets
-  UploadBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Sub '${ProjectName}-${Environment}-upload-${AWS::Region}'
-      VersioningConfiguration:
-        Status: Enabled
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: aws:kms
-      NotificationConfiguration:
-        LambdaConfigurations:
-          - Event: s3:ObjectCreated:*
-            Function: !GetAtt ValidationFunction.Arn
+variable "kms_key_arn" {
+  type        = string
+  description = "ARN of the KMS key for SSE-KMS encryption."
+}
 
-  ProcessedBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Sub '${ProjectName}-${Environment}-processed-${AWS::Region}'
-      VersioningConfiguration:
-        Status: Enabled
+variable "validation_function_arn" {
+  type        = string
+  description = "ARN of the validation Lambda function for S3 notifications."
+}
 
-  # IAM Roles
-  DataEngineerRole:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: !Sub '${ProjectName}-${Environment}-data-engineer'
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
-            Action: sts:AssumeRole
-            Condition:
-              Bool:
-                aws:MultiFactorAuthPresent: true
+resource "aws_s3_bucket" "upload_bucket" {
+  bucket = "${var.project_name}-${var.environment}-upload-${data.aws_region.current.name}"
 
-  # Lambda Function for Validation
-  ValidationFunction:
-    Type: AWS::Lambda::Function
-    Properties:
-      FunctionName: !Sub '${ProjectName}-${Environment}-validation'
-      Runtime: python3.9
-      Handler: index.handler
-      Role: !GetAtt LambdaExecutionRole.Arn
-      Code:
-        ZipFile: |
-          import json
-          import boto3
-          
-          def handler(event, context):
-              # Validation logic placeholder
-              print(f"Processing file: {event}")
-              return {'statusCode': 200}
+  tags = {
+    Service     = var.project_name
+    Environment = var.environment
+  }
+}
 
-  LambdaExecutionRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: lambda.amazonaws.com
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+resource "aws_s3_bucket_versioning" "upload_versioning" {
+  bucket = aws_s3_bucket.upload_bucket.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
 
-Outputs:
-  UploadBucketName:
-    Description: 'Name of the upload S3 bucket'
-    Value: !Ref UploadBucket
-    Export:
-      Name: !Sub '${ProjectName}-${Environment}-upload-bucket'
+resource "aws_s3_bucket_server_side_encryption_configuration" "upload_encryption" {
+  bucket = aws_s3_bucket.upload_bucket.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = var.kms_key_arn
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "upload_public_block" {
+  bucket                  = aws_s3_bucket.upload_bucket.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_notification" "upload_notification" {
+  bucket = aws_s3_bucket.upload_bucket.id
+
+  lambda_function {
+    lambda_function_arn = var.validation_function_arn
+    events              = ["s3:ObjectCreated:*"]
+  }
+}
+
+resource "aws_s3_bucket" "processed_bucket" {
+  bucket = "${var.project_name}-${var.environment}-processed-${data.aws_region.current.name}"
+
+  tags = {
+    Service     = var.project_name
+    Environment = var.environment
+  }
+}
+
+resource "aws_s3_bucket_versioning" "processed_versioning" {
+  bucket = aws_s3_bucket.processed_bucket.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "processed_encryption" {
+  bucket = aws_s3_bucket.processed_bucket.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = var.kms_key_arn
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "processed_public_block" {
+  bucket                  = aws_s3_bucket.processed_bucket.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_iam_role" "data_engineer_role" {
+  name = "${var.project_name}-${var.environment}-data-engineer"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17",
+    Statement = [
+      {
+        Action = "sts:AssumeRole",
+        Effect = "Allow",
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        },
+        Condition = {
+          Bool = {
+            "aws:MultiFactorAuthPresent" = "true"
+          }
+        }
+      }
+    ]
+  })
+
+  tags = {
+    Service     = var.project_name
+    Environment = var.environment
+  }
+}
+
+resource "aws_iam_role" "lambda_execution_role" {
+  name = "${var.project_name}-${var.environment}-lambda-execution"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17",
+    Statement = [
+      {
+        Action = "sts:AssumeRole",
+        Effect = "Allow",
+        Principal = {
+          Service = "lambda.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  managed_policy_arns = ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+
+  tags = {
+    Service     = var.project_name
+    Environment = var.environment
+  }
+}
+
+resource "aws_lambda_function" "validation_function" {
+  function_name = "${var.project_name}-${var.environment}-validation"
+  runtime       = "python3.9"
+  handler       = "index.handler"
+  role          = aws_iam_role.lambda_execution_role.arn
+
+  code {
+    zip_file = <<'LAMBDA'
+import json
+
+def handler(event, context):
+    print(f"Processing file: {event}")
+    return {"statusCode": 200}
+LAMBDA
+  }
+
+  tags = {
+    Service     = var.project_name
+    Environment = var.environment
+  }
+}
+
+data "aws_region" "current" {}
+
+data "aws_caller_identity" "current" {}
+
+output "upload_bucket_name" {
+  description = "Name of the upload S3 bucket"
+  value       = aws_s3_bucket.upload_bucket.bucket
+}
+
+output "processed_bucket_name" {
+  description = "Name of the processed S3 bucket"
+  value       = aws_s3_bucket.processed_bucket.bucket
+}

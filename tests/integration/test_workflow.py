@@ -1,8 +1,9 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from src.functions.validation import handler as validation_handler
 from src.functions.pii_detection import macie_handler
+from src.functions.orchestrator_starter import start as orchestrator_start
 
 
 class StubReader:
@@ -31,3 +32,16 @@ def test_end_to_end_workflow():
 
     assert pii_result["status"] == "PII_FOUND"
     assert pii_result["findings"][0]["object"] == {"bucket": "bucket", "key": "uploads/file.csv"}
+
+
+def test_orchestrator_starter_triggers_execution(monkeypatch):
+    event = {"Records": []}
+    mock_client = MagicMock()
+    mock_client.start_execution.return_value = {"executionArn": "arn"}
+    monkeypatch.setenv("STATE_MACHINE_ARN", "arn:aws:states:eu-west-2:111111111111:stateMachine:test")
+
+    with patch.object(orchestrator_start, "_sfn", mock_client):
+        response = orchestrator_start.handler(event, context=None)
+
+    assert response["statusCode"] == 202
+    mock_client.start_execution.assert_called_once()

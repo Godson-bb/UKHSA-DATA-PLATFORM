@@ -1,31 +1,39 @@
 # Scaling Guidance
 
-This document outlines operational levers for handling scale on the data ingestion platform.
+This document outlines operational levers for handling scale on the data ingestion platform, supporting up to 1,000+ uploads and spikes (e.g., month-end 50 files/15 minutes). Focus on concurrency, monitoring, and automation while integrating FinOps controls.
 
-## Lambda concurrency
+## Lambda Concurrency
+- Validation, retry, and distribution Lambdas are CPU-bound on parsing; set reserved concurrency to 100 in production (Terraform variable) to absorb spikes without throttling.
+- Enable provisioned concurrency (e.g., 20) if ingestion windows are predictable (weekly end-of-day Fridays) to eliminate cold starts; monitor via CloudWatch with a throttles >5% alarm.
+- Use Lambda layers for shared libraries (`pandera`, regex packages) to optimize package sizes and deployment speed.
 
-- The validation Lambda is CPU bound when parsing large CSV chunks; set a reserved concurrency of at least 20 for production to absorb upload spikes.
-- Configure provisioned concurrency if ingestion windows are predictable to eliminate cold starts for the first events.
+## Glue Job Throughput
+- Set `MaxConcurrentRuns=1` per Glue job to protect the Glue catalog and Athena from parallel updates; increase to 5 cautiously after testing.
+- Monitor `glue.metrics.executions` and queue depth; if jobs queue (>10 pending), scale vertically (e.g., `G.2X` workers, temporary DPU cap 10) or horizontally by repartitioning large files in validation Lambda/Glue.
+- For cron-batched runs (`0 2 * * ?` via EventBridge), ensure off-peak scheduling reduces contention; add auto-scaling if daily large-file accumulations exceed 1 TB.
 
-## Glue job throughput
-
-- The Glue job runs with `MaxConcurrentRuns = 1` to protect downstream dependencies. Increase cautiously after validating that the data lake storage and catalog can handle parallel updates.
-- Monitor the `glue.metrics.executions` metric. If jobs queue, consider horizontal scaling by partitioning large files before upload or scaling vertically by increasing the worker type.
-
-## S3 ingestion bucket
-
-- S3 automatically scales but be mindful of **request rate limits**. Partition uploads across logical prefixes like `uploads/yyyy/mm/dd/` to benefit from S3 sharding.
-- Enable S3 Transfer Acceleration for geographically distant partners to reduce latency.
+## S3 Ingestion Bucket
+- S3 scales automatically, but monitor request rates (alarms >3,000 RPS); leverage prefixes `{org}/{dataset}/{yyyy}/{mm}/{dd}/` in `system-upload-{env}` for sharding and isolation.
+- Enable S3 Transfer Acceleration for distant DAs (e.g., Northern Ireland) to cut latency; tag buckets by dataset for cost allocation.
+- For large files (>5 GB), route to Glue to avoid S3 `GetObject` spikes; apply Intelligent-Tiering to minimize storage costs post-30 days.
 
 ## Step Functions
+- Standard workflows handle thousands of concurrent executions by default; for bursts >1,000 (e.g., quarterly spikes), request limit increases via AWS Support.
+- Monitor transitions ($0.025/1,000) and durations via CloudWatch; add alarms for failure rates >5% or executions >500/hour.
 
-- Standard workflows support thousands of concurrent executions by default. For sustained bursts exceeding 5k concurrent executions, request a limit increase via AWS Support.
+## PII Detection
+- Macie scans are scoped to upload prefixes for efficiency; integrate custom identifiers within Step Functions (no separate “Macie-style” Lambda).
+- Use S3 Select for sampling in the validation Lambda to tune sensitivity without full scans; adjust regex thresholds if false positives exceed 5% (handled in code, not env variables).
 
-## PII detection
+## DLQ and Error Handling
+- Monitor SQS DLQ depth (`system-validation-dlq-{env}`); set alarms >10 messages and increase retry Lambda concurrency (reserved 20) for persistent failures.
+- Auto-scale the DLQ processor for high retry volumes; integrate with Cost Anomaly Detection to alert on spike costs (~$0.02 per retry).
 
-- The Macie-style Lambda processes samples rather than full datasets to maintain predictable execution times. Adjust `PII_SAMPLE_SIZE` in Lambda environment variables if detection sensitivity needs tuning.
+## Athena and Power BI
+- Set workgroup concurrency limits (10 queries) and spend budgets ($5/day) to prevent scan cost overruns; enforce partitions/projections in views.
+- Monitor query execution metrics; for high DA usage, add result caching or optimize `.pbit` templates to reduce repeated scans.
 
 ## Automation
-
-- Deployment pipelines package Lambdas and Glue scripts in parallel allowing rollouts in under ten minutes.
-- Stack updates use CloudFormation change sets to predict impacts before applying across environments.
+- GitHub Actions CI/CD pipelines package Lambda/Glue in parallel, enabling sub-10-minute rollouts; use Terraform plan/apply with `tfsec` for cost/security checks.
+- Manage environment updates via Terraform workspaces (dev/test/prod); preview impacts with `terraform plan` before applying.
+- Phase 2 preparation: For direct database integrations, add API Gateway throttling (1,000 RPS) and monitor new triggers in Step Functions.
